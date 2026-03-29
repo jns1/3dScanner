@@ -7,9 +7,20 @@ import sys
 from pathlib import Path
 
 
+class ConfigurationError(ValueError):
+    pass
+
+
 def _command_from_env(env_name: str, default: tuple[str, ...]) -> tuple[str, ...]:
     raw = os.getenv(env_name)
-    return tuple(shlex.split(raw)) if raw else default
+    if raw is None:
+        return default
+    if not raw.strip():
+        raise ConfigurationError(f"{env_name} must not be empty or whitespace")
+    try:
+        return tuple(shlex.split(raw))
+    except ValueError as exc:
+        raise ConfigurationError(f"{env_name} contains invalid shell quoting") from exc
 
 
 @dataclass(slots=True)
