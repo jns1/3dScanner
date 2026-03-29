@@ -37,6 +37,13 @@ def _default_writer_factory(path: Path, fps: float, size: tuple[int, int]) -> Vi
     return cv2.VideoWriter(str(path), fourcc, fps, size)
 
 
+def _frame_size(frame: np.ndarray) -> tuple[int, int]:
+    if frame.ndim < 2:
+        raise RuntimeError("capture returned a frame without spatial dimensions")
+    height, width = frame.shape[:2]
+    return width, height
+
+
 def record_scan(
     scan_paths: ScanPaths,
     settings: CaptureSettings,
@@ -56,33 +63,44 @@ def record_scan(
     capture.set(cv2.CAP_PROP_FRAME_HEIGHT, settings.frame_height)
     capture.set(cv2.CAP_PROP_FPS, settings.fps)
 
-    writer = writer_factory(video_path, settings.fps, (settings.frame_width, settings.frame_height))
     start_time = monotonic()
     frame_count = 0
     timestamps: list[float] = []
+    writer: VideoWriter | None = None
 
     try:
+        ok, frame = capture.read()
+        if not ok or frame is None:
+            raise RuntimeError("capture produced no frames")
+
+        actual_size = _frame_size(frame)
+        writer = writer_factory(video_path, settings.fps, actual_size)
+
         while True:
-            ok, frame = capture.read()
-            if not ok or frame is None:
-                break
+            if _frame_size(frame) != actual_size:
+                raise RuntimeError("capture returned a frame with unexpected dimensions")
             writer.write(frame)
             frame_count += 1
             elapsed = round(monotonic() - start_time, 6)
             timestamps.append(elapsed)
             if elapsed >= settings.duration_seconds:
                 break
+
+            ok, frame = capture.read()
+            if not ok or frame is None:
+                raise RuntimeError(f"camera read failed after {frame_count} frames")
     finally:
         capture.release()
-        writer.release()
+        if writer is not None:
+            writer.release()
 
     manifest = {
         "scan_id": scan_paths.scan_id,
         "video_path": str(video_path),
         "frame_count": frame_count,
         "fps": settings.fps,
-        "frame_width": settings.frame_width,
-        "frame_height": settings.frame_height,
+        "frame_width": actual_size[0],
+        "frame_height": actual_size[1],
         "timestamps": timestamps,
     }
     manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
