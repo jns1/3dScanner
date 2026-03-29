@@ -66,6 +66,7 @@ def select_views_from_video(
     manifest_path = scan_paths.capture_dir / "capture_manifest.json"
     selected_dir = scan_paths.selected_views_dir / "selected"
     staging_dir = scan_paths.selected_views_dir / "selected.staging"
+    staged_manifest_path = scan_paths.selected_views_dir / "selection_manifest.json.staging"
     selection_manifest_path = scan_paths.selected_views_dir / "selection_manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     timestamps = manifest["timestamps"]
@@ -99,12 +100,10 @@ def select_views_from_video(
     if not frames:
         raise RuntimeError(f"no frames could be decoded from {video_path}")
 
-    if selected_dir.exists():
-        shutil.rmtree(selected_dir)
-    if selection_manifest_path.exists():
-        selection_manifest_path.unlink()
     if staging_dir.exists():
         shutil.rmtree(staging_dir)
+    if staged_manifest_path.exists():
+        staged_manifest_path.unlink()
     staging_dir.mkdir(parents=True, exist_ok=True)
 
     selected = select_candidate_frames(
@@ -123,14 +122,39 @@ def select_views_from_video(
                 raise RuntimeError(f"could not write selected frame to {output_path}")
             item["frame_path"] = str(output_path)
 
-        staging_dir.replace(selected_dir)
-        selection_manifest_path.write_text(
+        staged_manifest_path.write_text(
             json.dumps(selected, indent=2),
             encoding="utf-8",
         )
+        backup_dir = scan_paths.selected_views_dir / "selected.previous"
+        had_previous_selected = False
+        if selected_dir.exists():
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
+            selected_dir.replace(backup_dir)
+            had_previous_selected = True
+        try:
+            staging_dir.replace(selected_dir)
+            staged_manifest_path.replace(selection_manifest_path)
+        except Exception:
+            if selected_dir.exists():
+                shutil.rmtree(selected_dir)
+            if had_previous_selected and backup_dir.exists():
+                backup_dir.replace(selected_dir)
+            raise
+        else:
+            if backup_dir.exists():
+                shutil.rmtree(backup_dir)
     except Exception:
         if staging_dir.exists():
             shutil.rmtree(staging_dir)
+        if staged_manifest_path.exists():
+            staged_manifest_path.unlink()
         raise
+    finally:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir)
+        if staged_manifest_path.exists():
+            staged_manifest_path.unlink()
 
     return selected

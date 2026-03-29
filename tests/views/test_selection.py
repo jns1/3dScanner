@@ -305,6 +305,10 @@ def test_select_views_from_video_clears_old_artifacts_when_rerun_fails(
 
     manifest_path = scan_paths.selected_views_dir / "selection_manifest.json"
     assert manifest_path.exists()
+    first_manifest_text = manifest_path.read_text(encoding="utf-8")
+    first_png_names = sorted(
+        path.name for path in (scan_paths.selected_views_dir / "selected").glob("frame_*.png")
+    )
 
     monkeypatch.setattr("turntable_scanner.views.selection.cv2.imwrite", lambda *_args: False)
 
@@ -320,5 +324,59 @@ def test_select_views_from_video_clears_old_artifacts_when_rerun_fails(
         )
 
     selected_dir = scan_paths.selected_views_dir / "selected"
-    assert not selected_dir.exists()
-    assert not manifest_path.exists()
+    assert selected_dir.exists()
+    assert sorted(path.name for path in selected_dir.glob("frame_*.png")) == first_png_names
+    assert manifest_path.read_text(encoding="utf-8") == first_manifest_text
+
+
+def test_select_views_from_video_preserves_previous_publish_when_manifest_publish_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    frames = [
+        np.full((24, 24, 3), fill_value=value, dtype=np.uint8)
+        for value in (40, 80, 120, 160)
+    ]
+    timestamps = [0.0, 0.1, 0.2, 0.3]
+    _write_capture_artifacts(scan_paths, frames, timestamps)
+
+    first_selection = select_views_from_video(
+        scan_paths=scan_paths,
+        settings=ViewSelectionSettings(
+            sample_stride=1,
+            max_frames=2,
+            min_blur_score=0.0,
+            min_novelty_score=0.0,
+        ),
+    )
+    first_manifest_path = scan_paths.selected_views_dir / "selection_manifest.json"
+    first_manifest_text = first_manifest_path.read_text(encoding="utf-8")
+    first_png_names = sorted(
+        path.name for path in (scan_paths.selected_views_dir / "selected").glob("frame_*.png")
+    )
+    assert len(first_selection) == 2
+
+    original_replace = Path.replace
+
+    def failing_replace(self: Path, target: Path) -> Path:
+        if self.name == "selection_manifest.json.staging" and target.name == "selection_manifest.json":
+            raise RuntimeError("manifest publish failed")
+        return original_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", failing_replace)
+
+    with pytest.raises(RuntimeError, match="manifest publish failed"):
+        select_views_from_video(
+            scan_paths=scan_paths,
+            settings=ViewSelectionSettings(
+                sample_stride=1,
+                max_frames=1,
+                min_blur_score=0.0,
+                min_novelty_score=0.0,
+            ),
+        )
+
+    selected_dir = scan_paths.selected_views_dir / "selected"
+    assert selected_dir.exists()
+    assert sorted(path.name for path in selected_dir.glob("frame_*.png")) == first_png_names
+    assert first_manifest_path.read_text(encoding="utf-8") == first_manifest_text
