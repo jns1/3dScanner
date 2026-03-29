@@ -88,7 +88,7 @@ def test_select_views_from_video_fails_when_capture_cannot_open(
     scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
     scan_paths.ensure()
     (scan_paths.capture_dir / "capture_manifest.json").write_text(
-        json.dumps({"timestamps": [0.0]}),
+        json.dumps({"timestamps": [0.0], "frame_count": 1}),
         encoding="utf-8",
     )
 
@@ -122,7 +122,7 @@ def test_select_views_from_video_fails_when_no_frames_decode(
     scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
     scan_paths.ensure()
     (scan_paths.capture_dir / "capture_manifest.json").write_text(
-        json.dumps({"timestamps": [0.0]}),
+        json.dumps({"timestamps": [0.0], "frame_count": 1}),
         encoding="utf-8",
     )
 
@@ -145,6 +145,43 @@ def test_select_views_from_video_fails_when_no_frames_decode(
         select_views_from_video(
             scan_paths=scan_paths,
             settings=ViewSelectionSettings(sample_stride=1, max_frames=1),
+        )
+
+    assert capture.released
+
+
+def test_select_views_from_video_fails_when_decode_stops_mid_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    scan_paths.ensure()
+    (scan_paths.capture_dir / "capture_manifest.json").write_text(
+        json.dumps({"timestamps": [0.0, 0.2], "frame_count": 2}),
+        encoding="utf-8",
+    )
+
+    class FakeCapture:
+        released = False
+
+        def isOpened(self) -> bool:
+            return True
+
+        def read(self) -> tuple[bool, np.ndarray | None]:
+            if not hasattr(self, "_returned_frame"):
+                self._returned_frame = True
+                return True, np.full((24, 24, 3), fill_value=80, dtype=np.uint8)
+            return False, None
+
+        def release(self) -> None:
+            self.released = True
+
+    capture = FakeCapture()
+    monkeypatch.setattr("turntable_scanner.views.selection.cv2.VideoCapture", lambda _path: capture)
+
+    with pytest.raises(RuntimeError, match="failed after 1 frames"):
+        select_views_from_video(
+            scan_paths=scan_paths,
+            settings=ViewSelectionSettings(sample_stride=1, max_frames=1, min_blur_score=0.0),
         )
 
     assert capture.released

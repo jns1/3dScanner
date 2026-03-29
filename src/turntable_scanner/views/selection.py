@@ -63,7 +63,9 @@ def select_views_from_video(
     scan_paths.ensure()
     video_path = scan_paths.capture_dir / "raw.mp4"
     manifest_path = scan_paths.capture_dir / "capture_manifest.json"
-    timestamps = json.loads(manifest_path.read_text(encoding="utf-8"))["timestamps"]
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    timestamps = manifest["timestamps"]
+    expected_frame_count = int(manifest["frame_count"])
 
     capture = cv2.VideoCapture(str(video_path))
     if not capture.isOpened():
@@ -79,6 +81,8 @@ def select_views_from_video(
         while True:
             ok, frame = capture.read()
             if not ok or frame is None:
+                if 0 < frame_index < expected_frame_count:
+                    raise RuntimeError(f"video capture failed after {frame_index} frames from {video_path}")
                 break
             if frame_index < len(timestamps) and frame_index % settings.sample_stride == 0:
                 frames.append(frame)
