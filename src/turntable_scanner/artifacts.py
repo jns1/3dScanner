@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 
 @dataclass(slots=True)
@@ -18,7 +18,15 @@ class ScanPaths:
     @classmethod
     def from_root(cls, root: Path, scan_id: str) -> "ScanPaths":
         scan_path = Path(scan_id)
-        if scan_path == Path(".") or scan_path.is_absolute() or any(part == ".." for part in scan_path.parts):
+        windows_scan_path = PureWindowsPath(scan_id)
+        if (
+            not scan_id
+            or scan_path == Path(".")
+            or scan_path.is_absolute()
+            or windows_scan_path.is_absolute()
+            or any(part == ".." for part in scan_path.parts)
+            or any(part == ".." for part in windows_scan_path.parts)
+        ):
             raise ValueError("scan_id must be a relative path without traversal segments")
         scan_dir = root / scan_id
         return cls(
