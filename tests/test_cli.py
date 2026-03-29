@@ -91,3 +91,37 @@ def test_select_views_command_rejects_invalid_sample_stride(tmp_path) -> None:
     assert "Invalid value:" in result.output
     assert "sample_stride must be greater than 0" in result.output
     assert "Traceback" not in result.output
+
+
+def test_segment_command_invokes_segmentation_and_emits_valid_count(monkeypatch, tmp_path) -> None:
+    expected_records = [{"is_valid": True}, {"is_valid": False}]
+
+    def fake_segment_selected_views(scan_paths, settings):
+        assert scan_paths.scan_id == "scan-001"
+        assert scan_paths.scan_dir == tmp_path / "scan-001"
+        assert settings.difference_threshold == 20
+        assert settings.min_mask_area_ratio == 0.05
+        assert settings.crop_padding_px == 8
+        return expected_records
+
+    monkeypatch.setattr("turntable_scanner.cli.segment_selected_views", fake_segment_selected_views)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "segment",
+            "scan-001",
+            "--scans-root",
+            str(tmp_path),
+            "--difference-threshold",
+            "20",
+            "--min-mask-area-ratio",
+            "0.05",
+            "--crop-padding-px",
+            "8",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "1"

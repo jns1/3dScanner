@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 import cv2
 import numpy as np
@@ -62,23 +63,51 @@ def segment_selected_views(
     settings: SegmentationSettings,
 ) -> list[dict[str, object]]:
     selected_dir = scan_paths.selected_views_dir / "selected"
+    frame_paths = sorted(selected_dir.glob("frame_*.png"))
+    if not frame_paths:
+        raise RuntimeError(f"no selected PNGs to segment in {selected_dir}")
+
+    frames: list[np.ndarray] = []
+    for path in frame_paths:
+        frame = cv2.imread(str(path))
+        if frame is None:
+            raise RuntimeError(f"could not read selected PNG at {path}")
+        frames.append(frame)
+
+    segmented = segment_frames(frames=frames, settings=settings)
+    scan_paths.segmented_dir.mkdir(parents=True, exist_ok=True)
     mask_dir = scan_paths.segmented_dir / "masks"
     masked_dir = scan_paths.segmented_dir / "masked"
-    mask_dir.mkdir(parents=True, exist_ok=True)
-    masked_dir.mkdir(parents=True, exist_ok=True)
+    mask_staging_dir = scan_paths.segmented_dir / "masks.staging"
+    masked_staging_dir = scan_paths.segmented_dir / "masked.staging"
+    manifest_path = scan_paths.segmented_dir / "segmentation_manifest.json"
+    manifest_staging_path = scan_paths.segmented_dir / "segmentation_manifest.json.staging"
+    backup_mask_dir = scan_paths.segmented_dir / "masks.previous"
+    backup_masked_dir = scan_paths.segmented_dir / "masked.previous"
 
-    frame_paths = sorted(selected_dir.glob("frame_*.png"))
-    frames = [cv2.imread(str(path)) for path in frame_paths]
-    segmented = segment_frames(frames=frames, settings=settings)
+    for path in (mask_staging_dir, masked_staging_dir, backup_mask_dir, backup_masked_dir):
+        if path.exists():
+            shutil.rmtree(path)
+    if manifest_staging_path.exists():
+        manifest_staging_path.unlink()
+    mask_staging_dir.mkdir(parents=True, exist_ok=True)
+    masked_staging_dir.mkdir(parents=True, exist_ok=True)
+
     records: list[dict[str, object]] = []
+    had_previous_mask = False
+    had_previous_masked = False
 
     for path, item, frame in zip(frame_paths, segmented, frames, strict=True):
         stem = path.stem
         mask_path = mask_dir / f"{stem}.png"
         masked_path = masked_dir / f"{stem}.png"
-        cv2.imwrite(str(mask_path), item["mask"])
+        staging_mask_path = mask_staging_dir / f"{stem}.png"
+        staging_masked_path = masked_staging_dir / f"{stem}.png"
+        if not cv2.imwrite(str(staging_mask_path), item["mask"]):
+            raise RuntimeError(f"could not write segmentation mask to {mask_path}")
         masked = cv2.bitwise_and(frame, frame, mask=item["mask"])
-        cv2.imwrite(str(masked_path), masked)
+        if not cv2.imwrite(str(staging_masked_path), masked):
+            raise RuntimeError(f"could not write segmented RGB to {masked_path}")
         records.append(
             {
                 "frame_path": str(path),
@@ -89,8 +118,41 @@ def segment_selected_views(
             }
         )
 
-    (scan_paths.segmented_dir / "segmentation_manifest.json").write_text(
-        json.dumps(records, indent=2),
-        encoding="utf-8",
-    )
+    manifest_staging_path.write_text(json.dumps(records, indent=2), encoding="utf-8")
+
+    try:
+        if mask_dir.exists():
+            mask_dir.replace(backup_mask_dir)
+            had_previous_mask = True
+        if masked_dir.exists():
+            masked_dir.replace(backup_masked_dir)
+            had_previous_masked = True
+
+        try:
+            mask_staging_dir.replace(mask_dir)
+            masked_staging_dir.replace(masked_dir)
+            manifest_staging_path.replace(manifest_path)
+        except Exception:
+            if mask_dir.exists():
+                shutil.rmtree(mask_dir)
+            if had_previous_mask and backup_mask_dir.exists():
+                backup_mask_dir.replace(mask_dir)
+            if masked_dir.exists():
+                shutil.rmtree(masked_dir)
+            if had_previous_masked and backup_masked_dir.exists():
+                backup_masked_dir.replace(masked_dir)
+            raise
+        else:
+            if backup_mask_dir.exists():
+                shutil.rmtree(backup_mask_dir)
+            if backup_masked_dir.exists():
+                shutil.rmtree(backup_masked_dir)
+    finally:
+        if mask_staging_dir.exists():
+            shutil.rmtree(mask_staging_dir)
+        if masked_staging_dir.exists():
+            shutil.rmtree(masked_staging_dir)
+        if manifest_staging_path.exists():
+            manifest_staging_path.unlink()
+
     return records
