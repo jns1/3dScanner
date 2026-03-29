@@ -33,12 +33,13 @@ def segment_frames(
                 largest_area = area
                 largest_label = label_id
 
-        clean_mask = np.where(labels == largest_label, 255, 0).astype(np.uint8)
-        y_indices, x_indices = np.where(clean_mask > 0)
-        if len(x_indices) == 0 or len(y_indices) == 0:
-            segmented.append({"mask": clean_mask, "is_valid": False, "bbox": None})
+        if largest_area == 0:
+            empty_mask = np.zeros_like(mask, dtype=np.uint8)
+            segmented.append({"mask": empty_mask, "is_valid": False, "bbox": None})
             continue
 
+        clean_mask = np.where(labels == largest_label, 255, 0).astype(np.uint8)
+        y_indices, x_indices = np.where(clean_mask > 0)
         x0 = max(int(x_indices.min()) - settings.crop_padding_px, 0)
         x1 = min(int(x_indices.max()) + settings.crop_padding_px, frame.shape[1] - 1)
         y0 = max(int(y_indices.min()) - settings.crop_padding_px, 0)
