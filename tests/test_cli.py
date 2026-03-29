@@ -71,3 +71,22 @@ def test_select_views_command_invokes_selection_and_emits_count(monkeypatch, tmp
 
     assert result.exit_code == 0
     assert result.stdout.strip() == "2"
+
+
+def test_select_views_command_rejects_invalid_sample_stride(tmp_path) -> None:
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "select-views",
+            "scan-001",
+            "--scans-root",
+            str(tmp_path),
+            "--sample-stride",
+            "0",
+        ],
+    )
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, ValueError)
+    assert "sample_stride must be greater than 0" in str(result.exception)
