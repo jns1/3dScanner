@@ -38,14 +38,33 @@ class FakeWriter:
     def __init__(self, path: Path, _fps: float, _size: tuple[int, int]) -> None:
         self.path = path
         self.frames: list[np.ndarray] = []
+        self.released = False
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.touch()
+
+    def isOpened(self) -> bool:
+        return True
 
     def write(self, frame: np.ndarray) -> None:
         self.frames.append(frame.copy())
 
     def release(self) -> None:
-        return None
+        self.released = True
+
+
+class UnusableWriter:
+    def __init__(self, path: Path, _fps: float, _size: tuple[int, int]) -> None:
+        self.path = path
+        self.released = False
+
+    def isOpened(self) -> bool:
+        return False
+
+    def write(self, frame: np.ndarray) -> None:
+        raise AssertionError("write should not be called")
+
+    def release(self) -> None:
+        self.released = True
 
 
 def test_record_scan_writes_video_and_manifest(tmp_path: Path) -> None:
@@ -157,3 +176,23 @@ def test_record_scan_releases_camera_when_writer_creation_fails(tmp_path: Path) 
         )
 
     assert capture.released
+
+
+def test_record_scan_raises_when_writer_is_unusable(tmp_path: Path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    scan_paths.ensure()
+    settings = CaptureSettings(duration_seconds=0.2, fps=5.0, frame_width=8, frame_height=6)
+    capture = FakeCapture([np.full((4, 6, 3), fill_value=1, dtype=np.uint8)])
+    writer = UnusableWriter(scan_paths.capture_dir / "raw.mp4", 5.0, (6, 4))
+
+    with pytest.raises(RuntimeError, match="writer"):
+        record_scan(
+            scan_paths=scan_paths,
+            settings=settings,
+            capture_factory=lambda _index: capture,
+            writer_factory=lambda path, fps, size: writer,
+            monotonic=lambda: 0.0,
+        )
+
+    assert capture.released
+    assert writer.released

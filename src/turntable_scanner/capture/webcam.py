@@ -23,6 +23,8 @@ class CaptureDevice(Protocol):
 
 
 class VideoWriter(Protocol):
+    def isOpened(self) -> bool: ...
+
     def write(self, frame: np.ndarray) -> None: ...
 
     def release(self) -> None: ...
@@ -75,6 +77,8 @@ def record_scan(
 
         actual_size = _frame_size(frame)
         writer = writer_factory(video_path, settings.fps, actual_size)
+        if not writer.isOpened():
+            raise RuntimeError(f"video writer could not be opened for {video_path}")
 
         while True:
             if _frame_size(frame) != actual_size:
