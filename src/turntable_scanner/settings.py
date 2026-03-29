@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import os
 import shlex
+import sys
 from pathlib import Path
 
 
@@ -42,19 +43,19 @@ class ToolchainSettings:
     da3_command: tuple[str, ...] = field(
         default_factory=lambda: _command_from_env(
             "DA3_COMMAND",
-            ("python", "-m", "da3_worker"),
+            (sys.executable, "-m", "da3_worker"),
         )
     )
     cadrille_command: tuple[str, ...] = field(
         default_factory=lambda: _command_from_env(
             "CADRILLE_COMMAND",
-            ("python", "-m", "cadrille_worker"),
+            (sys.executable, "-m", "cadrille_worker"),
         )
     )
     cad_recode_command: tuple[str, ...] = field(
         default_factory=lambda: _command_from_env(
             "CAD_RECODE_COMMAND",
-            ("python", "-m", "cad_recode_worker"),
+            (sys.executable, "-m", "cad_recode_worker"),
         )
     )
 
