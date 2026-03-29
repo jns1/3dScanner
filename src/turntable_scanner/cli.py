@@ -7,7 +7,9 @@ import typer
 
 from turntable_scanner.artifacts import ScanPaths
 from turntable_scanner.capture.webcam import record_scan
+from turntable_scanner.segmentation.background import segment_selected_views
 from turntable_scanner.settings import CaptureSettings, ViewSelectionSettings
+from turntable_scanner.settings import SegmentationSettings
 from turntable_scanner.views.selection import select_views_from_video
 
 
@@ -60,8 +62,21 @@ def select_views(
 
 
 @app.command("segment")
-def segment() -> None:
-    typer.echo("segment not implemented")
+def segment(
+    scan_id: str,
+    scans_root: Path = typer.Option(Path("runs")),
+    difference_threshold: int = typer.Option(25),
+    min_mask_area_ratio: float = typer.Option(0.01),
+    crop_padding_px: int = typer.Option(16),
+) -> None:
+    scan_paths = ScanPaths.from_root(scans_root, scan_id)
+    settings = SegmentationSettings(
+        difference_threshold=difference_threshold,
+        min_mask_area_ratio=min_mask_area_ratio,
+        crop_padding_px=crop_padding_px,
+    )
+    records = segment_selected_views(scan_paths=scan_paths, settings=settings)
+    typer.echo(sum(1 for item in records if item["is_valid"]))
 
 
 @app.command("reconstruct")
