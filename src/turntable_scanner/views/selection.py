@@ -64,6 +64,9 @@ def select_views_from_video(
     scan_paths.ensure()
     video_path = scan_paths.capture_dir / "raw.mp4"
     manifest_path = scan_paths.capture_dir / "capture_manifest.json"
+    selected_dir = scan_paths.selected_views_dir / "selected"
+    staging_dir = scan_paths.selected_views_dir / "selected.staging"
+    selection_manifest_path = scan_paths.selected_views_dir / "selection_manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     timestamps = manifest["timestamps"]
     expected_frame_count = int(manifest["frame_count"])
@@ -96,26 +99,38 @@ def select_views_from_video(
     if not frames:
         raise RuntimeError(f"no frames could be decoded from {video_path}")
 
+    if selected_dir.exists():
+        shutil.rmtree(selected_dir)
+    if selection_manifest_path.exists():
+        selection_manifest_path.unlink()
+    if staging_dir.exists():
+        shutil.rmtree(staging_dir)
+    staging_dir.mkdir(parents=True, exist_ok=True)
+
     selected = select_candidate_frames(
         frames=frames,
         timestamps=sampled_timestamps,
         settings=settings,
         capture_indices=sampled_capture_indices,
     )
-    selected_dir = scan_paths.selected_views_dir / "selected"
-    if selected_dir.exists():
-        shutil.rmtree(selected_dir)
-    selected_dir.mkdir(parents=True, exist_ok=True)
 
-    for kept_index, item in enumerate(selected):
-        output_path = selected_dir / f"frame_{kept_index:04d}.png"
-        sample_index = int(item["sample_index"])
-        if not cv2.imwrite(str(output_path), frames[sample_index]):
-            raise RuntimeError(f"could not write selected frame to {output_path}")
-        item["frame_path"] = str(output_path)
+    try:
+        for kept_index, item in enumerate(selected):
+            output_path = selected_dir / f"frame_{kept_index:04d}.png"
+            staging_output_path = staging_dir / f"frame_{kept_index:04d}.png"
+            sample_index = int(item["sample_index"])
+            if not cv2.imwrite(str(staging_output_path), frames[sample_index]):
+                raise RuntimeError(f"could not write selected frame to {output_path}")
+            item["frame_path"] = str(output_path)
 
-    (scan_paths.selected_views_dir / "selection_manifest.json").write_text(
-        json.dumps(selected, indent=2),
-        encoding="utf-8",
-    )
+        staging_dir.replace(selected_dir)
+        selection_manifest_path.write_text(
+            json.dumps(selected, indent=2),
+            encoding="utf-8",
+        )
+    except Exception:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir)
+        raise
+
     return selected

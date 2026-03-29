@@ -279,3 +279,46 @@ def test_select_views_from_video_replaces_stale_selected_artifacts_on_rerun(
     assert json.loads(
         (scan_paths.selected_views_dir / "selection_manifest.json").read_text(encoding="utf-8")
     ) == second_selection
+
+
+def test_select_views_from_video_clears_old_artifacts_when_rerun_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    frames = [
+        np.full((24, 24, 3), fill_value=value, dtype=np.uint8)
+        for value in (40, 80, 120, 160)
+    ]
+    timestamps = [0.0, 0.1, 0.2, 0.3]
+    _write_capture_artifacts(scan_paths, frames, timestamps)
+
+    first_selection = select_views_from_video(
+        scan_paths=scan_paths,
+        settings=ViewSelectionSettings(
+            sample_stride=1,
+            max_frames=2,
+            min_blur_score=0.0,
+            min_novelty_score=0.0,
+        ),
+    )
+    assert len(first_selection) == 2
+
+    manifest_path = scan_paths.selected_views_dir / "selection_manifest.json"
+    assert manifest_path.exists()
+
+    monkeypatch.setattr("turntable_scanner.views.selection.cv2.imwrite", lambda *_args: False)
+
+    with pytest.raises(RuntimeError, match="could not write"):
+        select_views_from_video(
+            scan_paths=scan_paths,
+            settings=ViewSelectionSettings(
+                sample_stride=1,
+                max_frames=1,
+                min_blur_score=0.0,
+                min_novelty_score=0.0,
+            ),
+        )
+
+    selected_dir = scan_paths.selected_views_dir / "selected"
+    assert not selected_dir.exists()
+    assert not manifest_path.exists()
