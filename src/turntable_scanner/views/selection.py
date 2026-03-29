@@ -14,7 +14,13 @@ def select_candidate_frames(
     frames: list[np.ndarray],
     timestamps: list[float],
     settings: ViewSelectionSettings,
+    capture_indices: list[int] | None = None,
 ) -> list[dict[str, float | int | str]]:
+    if capture_indices is None:
+        capture_indices = list(range(len(frames)))
+    if len(capture_indices) != len(frames):
+        raise ValueError("capture_indices must match frames")
+
     selected: list[dict[str, float | int | str]] = []
     previous_selected: np.ndarray | None = None
 
@@ -36,7 +42,8 @@ def select_candidate_frames(
 
         selected.append(
             {
-                "source_index": source_index,
+                "sample_index": source_index,
+                "capture_index": capture_indices[source_index],
                 "timestamp": timestamps[source_index],
                 "blur_score": frame_blur,
                 "novelty_score": frame_novelty,
@@ -59,26 +66,45 @@ def select_views_from_video(
     timestamps = json.loads(manifest_path.read_text(encoding="utf-8"))["timestamps"]
 
     capture = cv2.VideoCapture(str(video_path))
-    frames: list[np.ndarray] = []
-    frame_index = 0
-    while True:
-        ok, frame = capture.read()
-        if not ok or frame is None:
-            break
-        if frame_index % settings.sample_stride == 0:
-            frames.append(frame)
-        frame_index += 1
-    capture.release()
+    if not capture.isOpened():
+        capture.release()
+        raise RuntimeError(f"could not open raw video at {video_path}")
 
-    sampled_timestamps = timestamps[:: settings.sample_stride]
-    selected = select_candidate_frames(frames=frames, timestamps=sampled_timestamps, settings=settings)
+    frames: list[np.ndarray] = []
+    sampled_capture_indices: list[int] = []
+    sampled_timestamps: list[float] = []
+
+    try:
+        frame_index = 0
+        while True:
+            ok, frame = capture.read()
+            if not ok or frame is None:
+                break
+            if frame_index < len(timestamps) and frame_index % settings.sample_stride == 0:
+                frames.append(frame)
+                sampled_capture_indices.append(frame_index)
+                sampled_timestamps.append(timestamps[frame_index])
+            frame_index += 1
+    finally:
+        capture.release()
+
+    if not frames:
+        raise RuntimeError(f"no frames could be decoded from {video_path}")
+
+    selected = select_candidate_frames(
+        frames=frames,
+        timestamps=sampled_timestamps,
+        settings=settings,
+        capture_indices=sampled_capture_indices,
+    )
     selected_dir = scan_paths.selected_views_dir / "selected"
     selected_dir.mkdir(parents=True, exist_ok=True)
 
     for kept_index, item in enumerate(selected):
-        source_index = int(item["source_index"])
         output_path = selected_dir / f"frame_{kept_index:04d}.png"
-        cv2.imwrite(str(output_path), frames[source_index])
+        sample_index = int(item["sample_index"])
+        if not cv2.imwrite(str(output_path), frames[sample_index]):
+            raise RuntimeError(f"could not write selected frame to {output_path}")
         item["frame_path"] = str(output_path)
 
     (scan_paths.selected_views_dir / "selection_manifest.json").write_text(

@@ -44,6 +44,12 @@ class ViewSelectionSettings:
     min_brightness: float = 30.0
     max_brightness: float = 225.0
 
+    def __post_init__(self) -> None:
+        if self.sample_stride <= 0:
+            raise ValueError("sample_stride must be greater than 0")
+        if self.max_frames <= 0:
+            raise ValueError("max_frames must be greater than 0")
+
 
 @dataclass(slots=True)
 class SegmentationSettings:

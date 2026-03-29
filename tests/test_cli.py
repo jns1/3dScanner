@@ -34,3 +34,40 @@ def test_capture_command_emits_video_path(monkeypatch, tmp_path) -> None:
 
     assert result.exit_code == 0
     assert result.stdout.strip() == str(expected_path)
+
+
+def test_select_views_command_invokes_selection_and_emits_count(monkeypatch, tmp_path) -> None:
+    expected_selected = [{"capture_index": 0}, {"capture_index": 2}]
+
+    def fake_select_views_from_video(scan_paths, settings):
+        assert scan_paths.scan_id == "scan-001"
+        assert scan_paths.scan_dir == tmp_path / "scan-001"
+        assert settings.sample_stride == 2
+        assert settings.max_frames == 3
+        assert settings.min_blur_score == 12.5
+        assert settings.min_novelty_score == 0.25
+        return expected_selected
+
+    monkeypatch.setattr("turntable_scanner.cli.select_views_from_video", fake_select_views_from_video)
+
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "select-views",
+            "scan-001",
+            "--scans-root",
+            str(tmp_path),
+            "--sample-stride",
+            "2",
+            "--max-frames",
+            "3",
+            "--min-blur-score",
+            "12.5",
+            "--min-novelty-score",
+            "0.25",
+        ],
+    )
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "2"
