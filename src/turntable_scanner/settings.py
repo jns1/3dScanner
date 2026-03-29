@@ -1,0 +1,68 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import os
+import shlex
+from pathlib import Path
+
+
+def _command_from_env(env_name: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    raw = os.getenv(env_name)
+    return tuple(shlex.split(raw)) if raw else default
+
+
+@dataclass(slots=True)
+class CaptureSettings:
+    duration_seconds: float = 12.0
+    camera_index: int = 0
+    fps: float = 30.0
+    frame_width: int = 1280
+    frame_height: int = 720
+
+
+@dataclass(slots=True)
+class ViewSelectionSettings:
+    sample_stride: int = 3
+    max_frames: int = 24
+    min_blur_score: float = 30.0
+    min_novelty_score: float = 0.08
+    min_brightness: float = 30.0
+    max_brightness: float = 225.0
+
+
+@dataclass(slots=True)
+class SegmentationSettings:
+    difference_threshold: int = 25
+    min_mask_area_ratio: float = 0.01
+    crop_padding_px: int = 16
+
+
+@dataclass(slots=True)
+class ToolchainSettings:
+    da3_command: tuple[str, ...] = field(
+        default_factory=lambda: _command_from_env(
+            "DA3_COMMAND",
+            ("python", "-m", "da3_worker"),
+        )
+    )
+    cadrille_command: tuple[str, ...] = field(
+        default_factory=lambda: _command_from_env(
+            "CADRILLE_COMMAND",
+            ("python", "-m", "cadrille_worker"),
+        )
+    )
+    cad_recode_command: tuple[str, ...] = field(
+        default_factory=lambda: _command_from_env(
+            "CAD_RECODE_COMMAND",
+            ("python", "-m", "cad_recode_worker"),
+        )
+    )
+
+
+@dataclass(slots=True)
+class PipelineSettings:
+    scans_root: Path
+    capture: CaptureSettings = field(default_factory=CaptureSettings)
+    views: ViewSelectionSettings = field(default_factory=ViewSelectionSettings)
+    segmentation: SegmentationSettings = field(default_factory=SegmentationSettings)
+    toolchain: ToolchainSettings = field(default_factory=ToolchainSettings)

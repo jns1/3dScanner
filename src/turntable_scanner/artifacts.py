@@ -1,0 +1,42 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass(slots=True)
+class ScanPaths:
+    scan_id: str
+    scan_dir: Path
+    capture_dir: Path
+    selected_views_dir: Path
+    segmented_dir: Path
+    reconstruction_dir: Path
+    cad_dir: Path
+    validation_dir: Path
+
+    @classmethod
+    def from_root(cls, root: Path, scan_id: str) -> "ScanPaths":
+        scan_dir = root / scan_id
+        return cls(
+            scan_id=scan_id,
+            scan_dir=scan_dir,
+            capture_dir=scan_dir / "capture",
+            selected_views_dir=scan_dir / "views",
+            segmented_dir=scan_dir / "segmentation",
+            reconstruction_dir=scan_dir / "reconstruction",
+            cad_dir=scan_dir / "cad",
+            validation_dir=scan_dir / "validation",
+        )
+
+    def ensure(self) -> None:
+        for path in (
+            self.scan_dir,
+            self.capture_dir,
+            self.selected_views_dir,
+            self.segmented_dir,
+            self.reconstruction_dir,
+            self.cad_dir,
+            self.validation_dir,
+        ):
+            path.mkdir(parents=True, exist_ok=True)
