@@ -18,9 +18,12 @@ def _command_from_env(env_name: str, default: tuple[str, ...]) -> tuple[str, ...
     if not raw.strip():
         raise ConfigurationError(f"{env_name} must not be empty or whitespace")
     try:
-        return tuple(shlex.split(raw))
+        command = tuple(shlex.split(raw))
     except ValueError as exc:
         raise ConfigurationError(f"{env_name} contains invalid shell quoting") from exc
+    if not command or not command[0].strip():
+        raise ConfigurationError(f"{env_name} must specify a command")
+    return command
 
 
 @dataclass(slots=True)

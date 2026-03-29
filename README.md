@@ -4,11 +4,20 @@ CLI-first vertical slice for scanning one machined part on a continuously rotati
 
 ## Setup
 
+POSIX shell:
+
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install --upgrade pip
-python3 -m pip install -e ".[dev]"
+./.venv/bin/python -m pip install --upgrade pip
+./.venv/bin/python -m pip install -e ".[dev]"
+```
+
+PowerShell:
+
+```powershell
+python3 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
 ```
 
 ## External Toolchain Contract
