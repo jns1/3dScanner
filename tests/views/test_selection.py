@@ -236,3 +236,46 @@ def test_select_views_from_video_writes_selected_artifacts_with_capture_indices(
     manifest_path = scan_paths.selected_views_dir / "selection_manifest.json"
     assert manifest_path.exists()
     assert json.loads(manifest_path.read_text(encoding="utf-8")) == selected
+
+
+def test_select_views_from_video_replaces_stale_selected_artifacts_on_rerun(
+    tmp_path: Path,
+) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    frames = [
+        np.full((24, 24, 3), fill_value=value, dtype=np.uint8)
+        for value in (40, 80, 120, 160)
+    ]
+    timestamps = [0.0, 0.1, 0.2, 0.3]
+    _write_capture_artifacts(scan_paths, frames, timestamps)
+
+    first_selection = select_views_from_video(
+        scan_paths=scan_paths,
+        settings=ViewSelectionSettings(
+            sample_stride=1,
+            max_frames=2,
+            min_blur_score=0.0,
+            min_novelty_score=0.0,
+        ),
+    )
+    assert len(first_selection) == 2
+
+    second_selection = select_views_from_video(
+        scan_paths=scan_paths,
+        settings=ViewSelectionSettings(
+            sample_stride=1,
+            max_frames=1,
+            min_blur_score=0.0,
+            min_novelty_score=0.0,
+        ),
+    )
+
+    selected_dir = scan_paths.selected_views_dir / "selected"
+    png_files = sorted(selected_dir.glob("frame_*.png"))
+
+    assert len(second_selection) == 1
+    assert [path.name for path in png_files] == ["frame_0000.png"]
+    assert (selected_dir / "frame_0001.png").exists() is False
+    assert json.loads(
+        (scan_paths.selected_views_dir / "selection_manifest.json").read_text(encoding="utf-8")
+    ) == second_selection

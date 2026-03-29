@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 
 import cv2
 import numpy as np
@@ -102,6 +103,8 @@ def select_views_from_video(
         capture_indices=sampled_capture_indices,
     )
     selected_dir = scan_paths.selected_views_dir / "selected"
+    if selected_dir.exists():
+        shutil.rmtree(selected_dir)
     selected_dir.mkdir(parents=True, exist_ok=True)
 
     for kept_index, item in enumerate(selected):

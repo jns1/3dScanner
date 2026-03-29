@@ -88,5 +88,6 @@ def test_select_views_command_rejects_invalid_sample_stride(tmp_path) -> None:
     )
 
     assert result.exit_code != 0
-    assert isinstance(result.exception, ValueError)
-    assert "sample_stride must be greater than 0" in str(result.exception)
+    assert "Invalid value:" in result.output
+    assert "sample_stride must be greater than 0" in result.output
+    assert "Traceback" not in result.output

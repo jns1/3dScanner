@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import click
 import typer
 
 from turntable_scanner.artifacts import ScanPaths
@@ -45,12 +46,15 @@ def select_views(
     min_novelty_score: float = typer.Option(0.08),
 ) -> None:
     scan_paths = ScanPaths.from_root(scans_root, scan_id)
-    settings = ViewSelectionSettings(
-        sample_stride=sample_stride,
-        max_frames=max_frames,
-        min_blur_score=min_blur_score,
-        min_novelty_score=min_novelty_score,
-    )
+    try:
+        settings = ViewSelectionSettings(
+            sample_stride=sample_stride,
+            max_frames=max_frames,
+            min_blur_score=min_blur_score,
+            min_novelty_score=min_novelty_score,
+        )
+    except ValueError as exc:
+        raise click.BadParameter(str(exc)) from exc
     selected = select_views_from_video(scan_paths=scan_paths, settings=settings)
     typer.echo(len(selected))
 
