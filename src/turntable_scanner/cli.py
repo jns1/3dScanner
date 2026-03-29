@@ -6,7 +6,8 @@ import typer
 
 from turntable_scanner.artifacts import ScanPaths
 from turntable_scanner.capture.webcam import record_scan
-from turntable_scanner.settings import CaptureSettings
+from turntable_scanner.settings import CaptureSettings, ViewSelectionSettings
+from turntable_scanner.views.selection import select_views_from_video
 
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -35,8 +36,23 @@ def capture(
 
 
 @app.command("select-views")
-def select_views() -> None:
-    typer.echo("select-views not implemented")
+def select_views(
+    scan_id: str,
+    scans_root: Path = typer.Option(Path("runs")),
+    sample_stride: int = typer.Option(3),
+    max_frames: int = typer.Option(24),
+    min_blur_score: float = typer.Option(30.0),
+    min_novelty_score: float = typer.Option(0.08),
+) -> None:
+    scan_paths = ScanPaths.from_root(scans_root, scan_id)
+    settings = ViewSelectionSettings(
+        sample_stride=sample_stride,
+        max_frames=max_frames,
+        min_blur_score=min_blur_score,
+        min_novelty_score=min_novelty_score,
+    )
+    selected = select_views_from_video(scan_paths=scan_paths, settings=settings)
+    typer.echo(len(selected))
 
 
 @app.command("segment")
