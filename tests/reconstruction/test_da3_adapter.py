@@ -2,6 +2,7 @@ from pathlib import Path
 import subprocess
 
 import numpy as np
+import pytest
 
 from turntable_scanner.reconstruction.da3_adapter import load_da3_prediction, run_da3
 
@@ -50,3 +51,15 @@ def test_load_da3_prediction_requires_all_output_arrays(tmp_path: Path) -> None:
     assert np.array_equal(prediction["conf"], conf)
     assert np.array_equal(prediction["intrinsics"], intrinsics)
     assert np.array_equal(prediction["extrinsics"], extrinsics)
+
+
+def test_load_da3_prediction_rejects_misaligned_array_shapes(tmp_path: Path) -> None:
+    output_dir = tmp_path / "da3"
+    output_dir.mkdir()
+    np.save(output_dir / "depth.npy", np.zeros((2, 4, 4), dtype=np.float32))
+    np.save(output_dir / "conf.npy", np.ones((1, 4, 4), dtype=np.float32))
+    np.save(output_dir / "intrinsics.npy", np.repeat(np.eye(3, dtype=np.float32)[None, ...], 2, axis=0))
+    np.save(output_dir / "extrinsics.npy", np.repeat(np.eye(4, dtype=np.float32)[None, ...], 2, axis=0))
+
+    with pytest.raises(RuntimeError, match="matching frame counts|shape"):
+        load_da3_prediction(output_dir)

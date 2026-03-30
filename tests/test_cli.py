@@ -245,6 +245,47 @@ def test_reconstruct_command_rejects_missing_mask(monkeypatch, tmp_path) -> None
     assert "frame_0000.png" in result.output
 
 
+def test_reconstruct_command_validates_manifest_before_running_da3(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    scan_paths.segmented_dir.mkdir(parents=True, exist_ok=True)
+
+    called = {"run_da3": 0}
+
+    def fake_run_da3(*args, **kwargs):
+        called["run_da3"] += 1
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", fake_run_da3)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "missing segmentation manifest" in result.output.lower()
+    assert called["run_da3"] == 0
+
+
+def test_reconstruct_command_rejects_invalid_segmentation_manifest_before_running_da3(
+    monkeypatch, tmp_path
+) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    scan_paths.segmented_dir.mkdir(parents=True, exist_ok=True)
+    (scan_paths.segmented_dir / "segmentation_manifest.json").write_text("{", encoding="utf-8")
+
+    called = {"run_da3": 0}
+
+    def fake_run_da3(*args, **kwargs):
+        called["run_da3"] += 1
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", fake_run_da3)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "invalid segmentation manifest" in result.output.lower()
+    assert called["run_da3"] == 0
+
+
 def test_reconstruct_command_rejects_unreadable_mask(monkeypatch, tmp_path) -> None:
     scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
     records = [
@@ -278,6 +319,38 @@ def test_reconstruct_command_rejects_unreadable_mask(monkeypatch, tmp_path) -> N
     assert result.exit_code != 0
     assert "could not read mask" in result.output.lower()
     assert "frame_0000.png" in result.output
+
+
+def test_reconstruct_command_rejects_bad_da3_command_configuration(
+    monkeypatch, tmp_path
+) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    _write_segmentation_manifest(
+        scan_paths,
+        [
+            {
+                "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0000.png"),
+                "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0000.png"),
+                "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0000.png"),
+                "is_valid": True,
+                "bbox": [0, 0, 3, 3],
+            }
+        ],
+    )
+    mask_dir = scan_paths.segmented_dir / "masks"
+    mask_dir.mkdir(parents=True, exist_ok=True)
+    _write_mask(mask_dir / "frame_0000.png")
+    masked_dir = scan_paths.segmented_dir / "masked"
+    masked_dir.mkdir(parents=True, exist_ok=True)
+    _write_mask(masked_dir / "frame_0000.png")
+    monkeypatch.setenv("DA3_COMMAND", "   ")
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "da3_command" in result.output.lower() or "da3_command" in result.stdout.lower()
+    assert "must not be empty or whitespace" in result.output.lower()
 
 
 def test_reconstruct_command_rejects_invalid_manifest_record(monkeypatch, tmp_path) -> None:
