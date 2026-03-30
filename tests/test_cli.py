@@ -1,8 +1,10 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import open3d as o3d
 from typer.testing import CliRunner
 
 from turntable_scanner.cli import app
@@ -284,6 +286,69 @@ def test_reconstruct_command_rejects_invalid_segmentation_manifest_before_runnin
     assert result.exit_code != 0
     assert "invalid segmentation manifest" in result.output.lower()
     assert called["run_da3"] == 0
+
+
+def test_generate_cad_command_runs_both_backends_and_executes_all_candidates(
+    monkeypatch, tmp_path
+) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    scan_paths.reconstruction_dir.mkdir(parents=True, exist_ok=True)
+    (scan_paths.reconstruction_dir / "fused_cloud.ply").write_text("ply\n", encoding="utf-8")
+
+    point_cloud = o3d.geometry.PointCloud()
+    point_cloud.points = o3d.utility.Vector3dVector(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+    )
+
+    captured: dict[str, object] = {"backends": [], "executed": []}
+
+    def fake_read_point_cloud(path: str):
+        captured["read_point_cloud"] = Path(path)
+        return point_cloud
+
+    def fake_prepare_backend_input(points, output_path, n_points=256):
+        captured["prepare_backend_input"] = (points.copy(), output_path, n_points)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        np.save(output_path, np.asarray(points))
+        return output_path
+
+    def fake_run_backend(backend_name, command, input_points, output_dir):
+        captured["backends"].append((backend_name, command, input_points, output_dir))
+        output_dir.mkdir(parents=True, exist_ok=True)
+        (output_dir / "candidate_002.py").write_text("result = 2", encoding="utf-8")
+        (output_dir / "candidate_001.py").write_text("result = 1", encoding="utf-8")
+        return output_dir
+
+    def fake_execute_candidate(script_path, output_dir):
+        captured["executed"].append((script_path, output_dir))
+        return SimpleNamespace(
+            success=True,
+            step_path=output_dir / f"{script_path.stem}.step",
+            stl_path=output_dir / f"{script_path.stem}.stl",
+        )
+
+    monkeypatch.setattr("turntable_scanner.cli.o3d.io.read_point_cloud", fake_read_point_cloud)
+    monkeypatch.setattr("turntable_scanner.cli.prepare_backend_input", fake_prepare_backend_input)
+    monkeypatch.setattr("turntable_scanner.cli.run_backend", fake_run_backend)
+    monkeypatch.setattr("turntable_scanner.cli.execute_candidate", fake_execute_candidate)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["generate-cad", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == "4"
+    assert captured["read_point_cloud"] == scan_paths.reconstruction_dir / "fused_cloud.ply"
+    assert captured["prepare_backend_input"][2] == 256
+    assert [item[0] for item in captured["backends"]] == ["cadrille", "cad_recode"]
+    assert len(captured["executed"]) == 4
 
 
 def test_reconstruct_command_rejects_unreadable_mask(monkeypatch, tmp_path) -> None:

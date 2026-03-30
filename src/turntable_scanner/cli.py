@@ -6,9 +6,11 @@ from pathlib import Path
 import click
 import cv2
 import numpy as np
+import open3d as o3d
 import typer
 
 from turntable_scanner.artifacts import ScanPaths
+from turntable_scanner.cad import collect_candidates, execute_candidate, prepare_backend_input, run_backend
 from turntable_scanner.capture.webcam import record_scan
 from turntable_scanner.reconstruction.da3_adapter import load_da3_prediction, run_da3
 from turntable_scanner.reconstruction.fusion import fuse_prediction, write_fused_geometry
@@ -168,8 +170,46 @@ def reconstruct(
 
 
 @app.command("generate-cad")
-def generate_cad() -> None:
-    typer.echo("generate-cad not implemented")
+def generate_cad(
+    scan_id: str,
+    scans_root: Path = typer.Option(Path("runs")),
+) -> None:
+    try:
+        scan_paths = ScanPaths.from_root(scans_root, scan_id)
+        fused_cloud_path = scan_paths.reconstruction_dir / "fused_cloud.ply"
+        if not fused_cloud_path.exists():
+            raise FileNotFoundError(f"missing fused point cloud at {fused_cloud_path}")
+
+        fused_cloud = o3d.io.read_point_cloud(str(fused_cloud_path))
+        points = np.asarray(fused_cloud.points, dtype=np.float32)
+        if points.ndim != 2 or points.shape[1] != 3:
+            raise RuntimeError(
+                f"invalid fused point cloud at {fused_cloud_path}: expected points with shape (n, 3)"
+            )
+        if len(points) == 0:
+            raise RuntimeError(f"fused point cloud at {fused_cloud_path} contains no points")
+
+        toolchain = ToolchainSettings()
+        input_points_path = prepare_backend_input(points, scan_paths.cad_dir / "backend_input.npy")
+        backend_outputs = [
+            run_backend("cadrille", toolchain.cadrille_command, input_points_path, scan_paths.cad_dir / "cadrille"),
+            run_backend(
+                "cad_recode",
+                toolchain.cad_recode_command,
+                input_points_path,
+                scan_paths.cad_dir / "cad_recode",
+            ),
+        ]
+
+        total_candidates = 0
+        for backend_output_dir in backend_outputs:
+            for candidate_path in collect_candidates(backend_output_dir):
+                result = execute_candidate(candidate_path, backend_output_dir)
+                if result.success:
+                    total_candidates += 1
+        typer.echo(total_candidates)
+    except (ConfigurationError, FileNotFoundError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @app.command("validate")
