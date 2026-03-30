@@ -1,6 +1,12 @@
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
 from typer.testing import CliRunner
 
 from turntable_scanner.cli import app
+from turntable_scanner.artifacts import ScanPaths
 
 
 def test_help_lists_all_top_level_commands() -> None:
@@ -125,3 +131,267 @@ def test_segment_command_invokes_segmentation_and_emits_valid_count(monkeypatch,
 
     assert result.exit_code == 0
     assert result.stdout.strip() == "1"
+
+
+def _write_segmentation_manifest(scan_paths: ScanPaths, records: list[dict[str, object]]) -> None:
+    scan_paths.segmented_dir.mkdir(parents=True, exist_ok=True)
+    (scan_paths.segmented_dir / "segmentation_manifest.json").write_text(
+        json.dumps(records, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _write_mask(path: Path, value: int = 255) -> None:
+    mask = np.full((4, 4), value, dtype=np.uint8)
+    assert cv2.imwrite(str(path), mask)
+
+
+def test_reconstruct_command_wires_manifest_order_and_outputs_path(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    records = [
+        {
+            "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0000.png"),
+            "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0000.png"),
+            "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0000.png"),
+            "is_valid": True,
+            "bbox": [0, 0, 3, 3],
+        },
+        {
+            "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0001.png"),
+            "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0001.png"),
+            "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0001.png"),
+            "is_valid": False,
+            "bbox": [0, 0, 3, 3],
+        },
+    ]
+    _write_segmentation_manifest(scan_paths, records)
+    mask_dir = scan_paths.segmented_dir / "masks"
+    mask_dir.mkdir(parents=True, exist_ok=True)
+    _write_mask(mask_dir / "frame_0000.png", value=255)
+    _write_mask(mask_dir / "frame_0001.png", value=255)
+
+    captured: dict[str, object] = {}
+
+    def fake_run_da3(command, input_dir, output_dir):
+        captured["run_da3"] = (command, input_dir, output_dir)
+
+    def fake_load_da3_prediction(output_dir):
+        captured["load_da3_prediction"] = output_dir
+        return {
+            "depth": np.array([np.ones((4, 4), dtype=np.float32), np.ones((4, 4), dtype=np.float32)]),
+            "conf": np.array([np.ones((4, 4), dtype=np.float32), np.ones((4, 4), dtype=np.float32)]),
+            "intrinsics": np.array([np.eye(3, dtype=np.float32), np.eye(3, dtype=np.float32)]),
+            "extrinsics": np.array([np.eye(4, dtype=np.float32), np.eye(4, dtype=np.float32)]),
+        }
+
+    def fake_fuse_prediction(prediction, masks, min_confidence):
+        captured["fuse_prediction"] = (prediction, masks, min_confidence)
+        return np.array([[1.0, 2.0, 3.0]], dtype=np.float32)
+
+    def fake_write_fused_geometry(points, output_dir):
+        captured["write_fused_geometry"] = (points, output_dir)
+        return {"point_cloud_path": output_dir / "fused_cloud.ply", "mesh_path": output_dir / "fused_mesh.ply"}
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", fake_run_da3)
+    monkeypatch.setattr("turntable_scanner.cli.load_da3_prediction", fake_load_da3_prediction)
+    monkeypatch.setattr("turntable_scanner.cli.fuse_prediction", fake_fuse_prediction)
+    monkeypatch.setattr("turntable_scanner.cli.write_fused_geometry", fake_write_fused_geometry)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path), "--min-confidence", "0.25"])
+
+    assert result.exit_code == 0
+    assert result.stdout.strip().endswith("fused_cloud.ply")
+    assert captured["run_da3"][0][1:] == ("-m", "da3_worker")
+    assert Path(captured["run_da3"][0][0]).name.startswith("python")
+    assert captured["run_da3"][1] == scan_paths.segmented_dir / "masked"
+    assert captured["run_da3"][2] == scan_paths.reconstruction_dir / "da3"
+    prediction, masks, min_confidence = captured["fuse_prediction"]
+    assert prediction["depth"].shape == (2, 4, 4)
+    assert min_confidence == 0.25
+    assert np.array_equal(masks[0], np.full((4, 4), 255, dtype=np.uint8))
+    assert np.array_equal(masks[1], np.zeros((4, 4), dtype=np.uint8))
+
+
+def test_reconstruct_command_rejects_missing_mask(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    records = [
+        {
+            "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0000.png"),
+            "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0000.png"),
+            "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0000.png"),
+            "is_valid": True,
+            "bbox": [0, 0, 3, 3],
+        }
+    ]
+    _write_segmentation_manifest(scan_paths, records)
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "turntable_scanner.cli.load_da3_prediction",
+        lambda _output_dir: {
+            "depth": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "conf": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "intrinsics": np.array([np.eye(3, dtype=np.float32)]),
+            "extrinsics": np.array([np.eye(4, dtype=np.float32)]),
+        },
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "missing mask" in result.output.lower()
+    assert "frame_0000.png" in result.output
+
+
+def test_reconstruct_command_rejects_unreadable_mask(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    records = [
+        {
+            "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0000.png"),
+            "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0000.png"),
+            "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0000.png"),
+            "is_valid": True,
+            "bbox": [0, 0, 3, 3],
+        }
+    ]
+    _write_segmentation_manifest(scan_paths, records)
+    mask_dir = scan_paths.segmented_dir / "masks"
+    mask_dir.mkdir(parents=True, exist_ok=True)
+    (mask_dir / "frame_0000.png").write_text("not a png", encoding="utf-8")
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "turntable_scanner.cli.load_da3_prediction",
+        lambda _output_dir: {
+            "depth": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "conf": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "intrinsics": np.array([np.eye(3, dtype=np.float32)]),
+            "extrinsics": np.array([np.eye(4, dtype=np.float32)]),
+        },
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "could not read mask" in result.output.lower()
+    assert "frame_0000.png" in result.output
+
+
+def test_reconstruct_command_rejects_invalid_manifest_record(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    _write_segmentation_manifest(
+        scan_paths,
+        [
+            {
+                "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0000.png"),
+                "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0000.png"),
+                "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0000.png"),
+                "bbox": [0, 0, 3, 3],
+            }
+        ],
+    )
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "turntable_scanner.cli.load_da3_prediction",
+        lambda _output_dir: {
+            "depth": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "conf": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "intrinsics": np.array([np.eye(3, dtype=np.float32)]),
+            "extrinsics": np.array([np.eye(4, dtype=np.float32)]),
+        },
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "invalid frame record" in result.output.lower()
+    assert "missing is_valid" in result.output.lower()
+
+
+def test_reconstruct_command_rejects_frame_count_mismatch(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    records = [
+        {
+            "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0000.png"),
+            "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0000.png"),
+            "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0000.png"),
+            "is_valid": True,
+            "bbox": [0, 0, 3, 3],
+        },
+        {
+            "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0001.png"),
+            "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0001.png"),
+            "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0001.png"),
+            "is_valid": True,
+            "bbox": [0, 0, 3, 3],
+        },
+    ]
+    _write_segmentation_manifest(scan_paths, records)
+    mask_dir = scan_paths.segmented_dir / "masks"
+    mask_dir.mkdir(parents=True, exist_ok=True)
+    _write_mask(mask_dir / "frame_0000.png")
+    _write_mask(mask_dir / "frame_0001.png")
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "turntable_scanner.cli.load_da3_prediction",
+        lambda _output_dir: {
+            "depth": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "conf": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "intrinsics": np.array([np.eye(3, dtype=np.float32)]),
+            "extrinsics": np.array([np.eye(4, dtype=np.float32)]),
+        },
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "frame count" in result.output.lower()
+
+
+def test_reconstruct_command_fails_when_fusion_yields_zero_points(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    records = [
+        {
+            "frame_path": str(scan_paths.selected_views_dir / "selected" / "frame_0000.png"),
+            "mask_path": str(scan_paths.segmented_dir / "masks" / "frame_0000.png"),
+            "masked_path": str(scan_paths.segmented_dir / "masked" / "frame_0000.png"),
+            "is_valid": True,
+            "bbox": [0, 0, 3, 3],
+        }
+    ]
+    _write_segmentation_manifest(scan_paths, records)
+    mask_dir = scan_paths.segmented_dir / "masks"
+    mask_dir.mkdir(parents=True, exist_ok=True)
+    _write_mask(mask_dir / "frame_0000.png")
+
+    monkeypatch.setattr("turntable_scanner.cli.run_da3", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "turntable_scanner.cli.load_da3_prediction",
+        lambda _output_dir: {
+            "depth": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "conf": np.array([np.ones((4, 4), dtype=np.float32)]),
+            "intrinsics": np.array([np.eye(3, dtype=np.float32)]),
+            "extrinsics": np.array([np.eye(4, dtype=np.float32)]),
+        },
+    )
+    monkeypatch.setattr(
+        "turntable_scanner.cli.fuse_prediction",
+        lambda **_kwargs: np.empty((0, 3), dtype=np.float32),
+    )
+    monkeypatch.setattr(
+        "turntable_scanner.cli.write_fused_geometry",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("should not write")),
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["reconstruct", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code != 0
+    assert "no fused points" in result.output.lower()

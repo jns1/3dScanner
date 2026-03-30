@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import click
 import cv2
+import numpy as np
 import typer
 
 from turntable_scanner.artifacts import ScanPaths
@@ -16,6 +18,52 @@ from turntable_scanner.views.selection import select_views_from_video
 
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
+
+
+def _load_segmentation_records(manifest_path: Path) -> list[dict[str, object]]:
+    try:
+        raw_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise RuntimeError(f"missing segmentation manifest at {manifest_path}") from exc
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"invalid segmentation manifest at {manifest_path}: {exc.msg}") from exc
+
+    if not isinstance(raw_manifest, list):
+        raise RuntimeError(
+            f"invalid segmentation manifest at {manifest_path}: expected a list of frame records"
+        )
+
+    records: list[dict[str, object]] = []
+    for index, record in enumerate(raw_manifest):
+        if not isinstance(record, dict):
+            raise RuntimeError(f"invalid frame record at index {index}: expected an object")
+        for field in ("frame_path", "mask_path", "is_valid"):
+            if field not in record:
+                raise RuntimeError(f"invalid frame record at index {index}: missing {field}")
+        if not isinstance(record["frame_path"], str) or not record["frame_path"].strip():
+            raise RuntimeError(f"invalid frame record at index {index}: frame_path must be a non-empty string")
+        if not isinstance(record["mask_path"], str) or not record["mask_path"].strip():
+            raise RuntimeError(f"invalid frame record at index {index}: mask_path must be a non-empty string")
+        if not isinstance(record["is_valid"], bool):
+            raise RuntimeError(f"invalid frame record at index {index}: is_valid must be a boolean")
+        records.append(record)
+    return records
+
+
+def _load_reconstruction_masks(records: list[dict[str, object]]) -> list[np.ndarray]:
+    masks: list[np.ndarray] = []
+    for index, record in enumerate(records):
+        mask_path = Path(record["mask_path"])
+        if not mask_path.exists():
+            raise RuntimeError(f"missing mask at {mask_path}")
+        mask = cv2.imread(str(mask_path), cv2.IMREAD_GRAYSCALE)
+        if mask is None:
+            raise RuntimeError(f"could not read mask at {mask_path}")
+        if record["is_valid"]:
+            masks.append(mask)
+        else:
+            masks.append(np.zeros_like(mask))
+    return masks
 
 
 @app.command("capture")
@@ -87,20 +135,30 @@ def reconstruct(
     scans_root: Path = typer.Option(Path("runs")),
     min_confidence: float = typer.Option(0.1),
 ) -> None:
-    scan_paths = ScanPaths.from_root(scans_root, scan_id)
-    toolchain = ToolchainSettings()
-    da3_output_dir = scan_paths.reconstruction_dir / "da3"
-    run_da3(
-        command=toolchain.da3_command,
-        input_dir=scan_paths.segmented_dir / "masked",
-        output_dir=da3_output_dir,
-    )
-    prediction = load_da3_prediction(da3_output_dir)
-    mask_paths = sorted((scan_paths.segmented_dir / "masks").glob("frame_*.png"))
-    masks = [cv2.imread(str(path), cv2.IMREAD_GRAYSCALE) for path in mask_paths]
-    points = fuse_prediction(prediction=prediction, masks=masks, min_confidence=min_confidence)
-    result = write_fused_geometry(points=points, output_dir=scan_paths.reconstruction_dir)
-    typer.echo(result["point_cloud_path"])
+    try:
+        scan_paths = ScanPaths.from_root(scans_root, scan_id)
+        toolchain = ToolchainSettings()
+        da3_output_dir = scan_paths.reconstruction_dir / "da3"
+        manifest_path = scan_paths.segmented_dir / "segmentation_manifest.json"
+        run_da3(
+            command=toolchain.da3_command,
+            input_dir=scan_paths.segmented_dir / "masked",
+            output_dir=da3_output_dir,
+        )
+        prediction = load_da3_prediction(da3_output_dir)
+        records = _load_segmentation_records(manifest_path)
+        if prediction["depth"].shape[0] != len(records):
+            raise RuntimeError(
+                "DA3 prediction frame count does not match segmentation manifest records"
+            )
+        masks = _load_reconstruction_masks(records)
+        points = fuse_prediction(prediction=prediction, masks=masks, min_confidence=min_confidence)
+        if len(points) == 0:
+            raise RuntimeError("reconstruction produced no fused points")
+        result = write_fused_geometry(points=points, output_dir=scan_paths.reconstruction_dir)
+        typer.echo(result["point_cloud_path"])
+    except (FileNotFoundError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @app.command("generate-cad")

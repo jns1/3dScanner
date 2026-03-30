@@ -38,6 +38,11 @@ def fuse_prediction(
     masks: list[np.ndarray],
     min_confidence: float = 0.1,
 ) -> np.ndarray:
+    if prediction["depth"].shape[0] != len(masks):
+        raise RuntimeError(
+            "DA3 prediction frame count does not match the number of segmentation masks"
+        )
+
     fused: list[np.ndarray] = []
     for index in range(prediction["depth"].shape[0]):
         points = backproject_depth_map(
@@ -63,7 +68,10 @@ def write_fused_geometry(points: np.ndarray, output_dir: Path) -> dict[str, Path
     point_cloud = o3d.geometry.PointCloud()
     point_cloud.points = o3d.utility.Vector3dVector(points.astype(np.float64))
     point_cloud = point_cloud.voxel_down_sample(voxel_size=0.01)
-    o3d.io.write_point_cloud(str(point_cloud_path), point_cloud)
+    if not o3d.io.write_point_cloud(str(point_cloud_path), point_cloud):
+        raise RuntimeError(f"could not write point cloud to {point_cloud_path}")
+    if not point_cloud_path.exists():
+        raise RuntimeError(f"point cloud write did not create {point_cloud_path}")
 
     mesh = o3d.geometry.TriangleMesh()
     if len(point_cloud.points) >= 4:
@@ -80,6 +88,9 @@ def write_fused_geometry(points: np.ndarray, output_dir: Path) -> dict[str, Path
         except RuntimeError:
             mesh = o3d.geometry.TriangleMesh()
     mesh.compute_vertex_normals()
-    o3d.io.write_triangle_mesh(str(mesh_path), mesh)
+    if not o3d.io.write_triangle_mesh(str(mesh_path), mesh):
+        raise RuntimeError(f"could not write mesh to {mesh_path}")
+    if not mesh_path.exists():
+        raise RuntimeError(f"mesh write did not create {mesh_path}")
 
     return {"point_cloud_path": point_cloud_path, "mesh_path": mesh_path}
