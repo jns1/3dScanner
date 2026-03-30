@@ -3,13 +3,15 @@ from __future__ import annotations
 from pathlib import Path
 
 import click
+import cv2
 import typer
 
 from turntable_scanner.artifacts import ScanPaths
 from turntable_scanner.capture.webcam import record_scan
+from turntable_scanner.reconstruction.da3_adapter import load_da3_prediction, run_da3
+from turntable_scanner.reconstruction.fusion import fuse_prediction, write_fused_geometry
 from turntable_scanner.segmentation.background import segment_selected_views
-from turntable_scanner.settings import CaptureSettings, ViewSelectionSettings
-from turntable_scanner.settings import SegmentationSettings
+from turntable_scanner.settings import CaptureSettings, SegmentationSettings, ToolchainSettings, ViewSelectionSettings
 from turntable_scanner.views.selection import select_views_from_video
 
 
@@ -80,8 +82,25 @@ def segment(
 
 
 @app.command("reconstruct")
-def reconstruct() -> None:
-    typer.echo("reconstruct not implemented")
+def reconstruct(
+    scan_id: str,
+    scans_root: Path = typer.Option(Path("runs")),
+    min_confidence: float = typer.Option(0.1),
+) -> None:
+    scan_paths = ScanPaths.from_root(scans_root, scan_id)
+    toolchain = ToolchainSettings()
+    da3_output_dir = scan_paths.reconstruction_dir / "da3"
+    run_da3(
+        command=toolchain.da3_command,
+        input_dir=scan_paths.segmented_dir / "masked",
+        output_dir=da3_output_dir,
+    )
+    prediction = load_da3_prediction(da3_output_dir)
+    mask_paths = sorted((scan_paths.segmented_dir / "masks").glob("frame_*.png"))
+    masks = [cv2.imread(str(path), cv2.IMREAD_GRAYSCALE) for path in mask_paths]
+    points = fuse_prediction(prediction=prediction, masks=masks, min_confidence=min_confidence)
+    result = write_fused_geometry(points=points, output_dir=scan_paths.reconstruction_dir)
+    typer.echo(result["point_cloud_path"])
 
 
 @app.command("generate-cad")
