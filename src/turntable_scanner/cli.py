@@ -18,10 +18,12 @@ from turntable_scanner.segmentation.background import segment_selected_views
 from turntable_scanner.settings import (
     CaptureSettings,
     ConfigurationError,
+    PipelineSettings,
     SegmentationSettings,
     ToolchainSettings,
     ViewSelectionSettings,
 )
+from turntable_scanner.validation.ranking import rank_candidates
 from turntable_scanner.views.selection import select_views_from_video
 
 
@@ -214,13 +216,43 @@ def generate_cad(
 
 
 @app.command("validate")
-def validate() -> None:
-    typer.echo("validate not implemented")
+def validate(
+    scan_id: str,
+    scans_root: Path = typer.Option(Path("runs")),
+) -> None:
+    try:
+        scan_paths = ScanPaths.from_root(scans_root, scan_id)
+        fused_cloud_path = scan_paths.reconstruction_dir / "fused_cloud.ply"
+        if not fused_cloud_path.exists():
+            raise FileNotFoundError(f"missing fused point cloud at {fused_cloud_path}")
+
+        point_cloud = o3d.io.read_point_cloud(str(fused_cloud_path))
+        reference_points = np.asarray(point_cloud.points, dtype=np.float32)
+        candidates = [
+            {"backend": "unknown", "candidate_path": path, "stl_path": path}
+            for path in sorted((scan_paths.cad_dir / "exports").glob("*.stl"))
+        ]
+        ranked = rank_candidates(reference_points=reference_points, candidates=candidates)
+        typer.echo(ranked[0]["stl_path"] if ranked else "no candidates")
+    except (FileNotFoundError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @app.command("run-pipeline")
-def run_pipeline() -> None:
-    typer.echo("run-pipeline not implemented")
+def run_pipeline(
+    scan_id: str,
+    scans_root: Path = typer.Option(Path("runs")),
+) -> None:
+    from turntable_scanner.pipeline import run_vertical_slice
+
+    try:
+        summary_path = run_vertical_slice(
+            scan_id=scan_id,
+            settings=PipelineSettings(scans_root=scans_root),
+        )
+        typer.echo(summary_path)
+    except (ConfigurationError, FileNotFoundError, RuntimeError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 def main() -> None:

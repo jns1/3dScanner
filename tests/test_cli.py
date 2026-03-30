@@ -353,6 +353,61 @@ def test_generate_cad_command_runs_both_backends_and_executes_all_candidates(
     assert len(captured["executed"]) == 4
 
 
+def test_validate_command_emits_best_ranked_candidate(monkeypatch, tmp_path) -> None:
+    scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
+    scan_paths.reconstruction_dir.mkdir(parents=True, exist_ok=True)
+    exports_dir = scan_paths.cad_dir / "exports"
+    exports_dir.mkdir(parents=True, exist_ok=True)
+    (scan_paths.reconstruction_dir / "fused_cloud.ply").write_text("ply\n", encoding="utf-8")
+    first_candidate = exports_dir / "first.stl"
+    second_candidate = exports_dir / "second.stl"
+    first_candidate.write_text("first", encoding="utf-8")
+    second_candidate.write_text("second", encoding="utf-8")
+
+    point_cloud = o3d.geometry.PointCloud()
+    point_cloud.points = o3d.utility.Vector3dVector(
+        np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+            ],
+            dtype=np.float64,
+        )
+    )
+
+    monkeypatch.setattr("turntable_scanner.cli.o3d.io.read_point_cloud", lambda _path: point_cloud)
+    monkeypatch.setattr(
+        "turntable_scanner.cli.rank_candidates",
+        lambda reference_points, candidates: [
+            {"stl_path": second_candidate},
+            {"stl_path": first_candidate},
+        ],
+    )
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["validate", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == str(second_candidate)
+
+
+def test_run_pipeline_command_emits_summary_path(monkeypatch, tmp_path) -> None:
+    summary_path = tmp_path / "scan-001" / "validation" / "summary.json"
+
+    def fake_run_vertical_slice(scan_id, settings):
+        assert scan_id == "scan-001"
+        assert settings.scans_root == tmp_path
+        return summary_path
+
+    monkeypatch.setattr("turntable_scanner.pipeline.run_vertical_slice", fake_run_vertical_slice)
+
+    runner = CliRunner()
+    result = runner.invoke(app, ["run-pipeline", "scan-001", "--scans-root", str(tmp_path)])
+
+    assert result.exit_code == 0
+    assert result.stdout.strip() == str(summary_path)
+
+
 def test_reconstruct_command_rejects_unreadable_mask(monkeypatch, tmp_path) -> None:
     scan_paths = ScanPaths.from_root(tmp_path, "scan-001")
     records = [
