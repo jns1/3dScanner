@@ -13,6 +13,14 @@ class CandidateExecutionResult:
     stl_path: Path
 
 
+def candidate_export_stem(script_path: Path) -> str:
+    script_path = Path(script_path)
+    parent_name = script_path.parent.name.strip()
+    if not parent_name:
+        return script_path.stem
+    return f"{parent_name}__{script_path.stem}"
+
+
 def execute_candidate(script_path: Path, output_dir: Path) -> CandidateExecutionResult:
     script_path = Path(script_path)
     output_dir = Path(output_dir)
@@ -35,8 +43,9 @@ def execute_candidate(script_path: Path, output_dir: Path) -> CandidateExecution
             message = f"{message}: {details}"
         raise RuntimeError(message) from exc
 
-    step_path = output_dir / f"{script_path.stem}.step"
-    stl_path = output_dir / f"{script_path.stem}.stl"
+    export_stem = candidate_export_stem(script_path)
+    step_path = output_dir / f"{export_stem}.step"
+    stl_path = output_dir / f"{export_stem}.stl"
     if not step_path.exists():
         raise RuntimeError(f"candidate execution did not create STEP output at {step_path}")
     if not stl_path.exists():

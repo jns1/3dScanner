@@ -5,6 +5,8 @@ from pathlib import Path
 import runpy
 import sys
 
+from turntable_scanner.cad.sandbox import candidate_export_stem
+
 
 def _resolve_cadquery_object(script_globals: dict[str, object]) -> object:
     if "result" not in script_globals:
@@ -28,8 +30,9 @@ def export_candidate(script_path: Path, output_dir: Path) -> tuple[Path, Path]:
     script_globals = runpy.run_path(str(script_path))
     cadquery_object = _shape_from_result(_resolve_cadquery_object(script_globals))
     output_dir.mkdir(parents=True, exist_ok=True)
-    step_path = output_dir / f"{script_path.stem}.step"
-    stl_path = output_dir / f"{script_path.stem}.stl"
+    export_stem = candidate_export_stem(script_path)
+    step_path = output_dir / f"{export_stem}.step"
+    stl_path = output_dir / f"{export_stem}.stl"
 
     cadquery_object.exportStep(str(step_path))
     if not step_path.exists():
