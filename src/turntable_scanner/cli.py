@@ -190,7 +190,8 @@ def generate_cad(
             raise RuntimeError(f"fused point cloud at {fused_cloud_path} contains no points")
 
         toolchain = ToolchainSettings()
-        input_points_path = prepare_backend_input(points, scan_paths.cad_dir / "backend_input.npy")
+        input_points_path = prepare_backend_input(points, scan_paths.cad_dir / "normalized_points.npy")
+        exports_dir = scan_paths.cad_dir / "exports"
         backend_outputs = [
             run_backend("cadrille", toolchain.cadrille_command, input_points_path, scan_paths.cad_dir / "cadrille"),
             run_backend(
@@ -204,7 +205,7 @@ def generate_cad(
         total_candidates = 0
         for backend_output_dir in backend_outputs:
             for candidate_path in collect_candidates(backend_output_dir):
-                result = execute_candidate(candidate_path, backend_output_dir)
+                result = execute_candidate(candidate_path, exports_dir)
                 if result.success:
                     total_candidates += 1
         typer.echo(total_candidates)

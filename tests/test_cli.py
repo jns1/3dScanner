@@ -346,8 +346,10 @@ def test_generate_cad_command_runs_both_backends_and_executes_all_candidates(
     assert result.exit_code == 0
     assert result.stdout.strip() == "4"
     assert captured["read_point_cloud"] == scan_paths.reconstruction_dir / "fused_cloud.ply"
+    assert captured["prepare_backend_input"][1] == scan_paths.cad_dir / "normalized_points.npy"
     assert captured["prepare_backend_input"][2] == 256
     assert [item[0] for item in captured["backends"]] == ["cadrille", "cad_recode"]
+    assert all(item[1] == scan_paths.cad_dir / "exports" for item in captured["executed"])
     assert len(captured["executed"]) == 4
 
 
