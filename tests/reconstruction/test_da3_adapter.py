@@ -35,12 +35,18 @@ def test_run_da3_appends_required_flags(monkeypatch, tmp_path: Path) -> None:
 def test_load_da3_prediction_requires_all_output_arrays(tmp_path: Path) -> None:
     output_dir = tmp_path / "da3"
     output_dir.mkdir()
-    np.save(output_dir / "depth.npy", np.zeros((1, 2, 2), dtype=np.float32))
-    np.save(output_dir / "conf.npy", np.ones((1, 2, 2), dtype=np.float32))
-    np.save(output_dir / "intrinsics.npy", np.repeat(np.eye(3, dtype=np.float32)[None, ...], 1, axis=0))
-    np.save(output_dir / "extrinsics.npy", np.repeat(np.eye(4, dtype=np.float32)[None, ...], 1, axis=0))
+    depth = np.zeros((1, 2, 2), dtype=np.float32)
+    conf = np.ones((1, 2, 2), dtype=np.float32)
+    intrinsics = np.repeat(np.eye(3, dtype=np.float32)[None, ...], 1, axis=0)
+    extrinsics = np.repeat(np.eye(4, dtype=np.float32)[None, ...], 1, axis=0)
+    np.save(output_dir / "depth.npy", depth)
+    np.save(output_dir / "conf.npy", conf)
+    np.save(output_dir / "intrinsics.npy", intrinsics)
+    np.save(output_dir / "extrinsics.npy", extrinsics)
 
     prediction = load_da3_prediction(output_dir)
 
-    assert prediction["depth"].shape == (1, 2, 2)
-    assert prediction["intrinsics"].shape == (1, 3, 3)
+    assert np.array_equal(prediction["depth"], depth)
+    assert np.array_equal(prediction["conf"], conf)
+    assert np.array_equal(prediction["intrinsics"], intrinsics)
+    assert np.array_equal(prediction["extrinsics"], extrinsics)
