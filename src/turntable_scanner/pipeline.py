@@ -75,7 +75,15 @@ def run_vertical_slice(scan_id: str, settings: PipelineSettings) -> Path:
         ("cadrille", settings.toolchain.cadrille_command),
         ("cad_recode", settings.toolchain.cad_recode_command),
     ):
-        backend_dir = run_backend(backend_name, command, backend_input, scan_paths.cad_dir / backend_name)
+        try:
+            backend_dir = run_backend(
+                backend_name,
+                command,
+                backend_input,
+                scan_paths.cad_dir / backend_name,
+            )
+        except Exception:
+            continue
         for candidate_path in collect_candidates(backend_dir):
             try:
                 execution = execute_candidate(candidate_path, exports_dir)

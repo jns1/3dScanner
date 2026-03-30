@@ -40,7 +40,10 @@ def rank_candidates(reference_points: np.ndarray, candidates: list[dict[str, obj
 
     ranked: list[dict[str, object]] = []
     for candidate in candidates:
-        candidate_points = sample_mesh_points(Path(candidate["stl_path"]))
+        try:
+            candidate_points = sample_mesh_points(Path(candidate["stl_path"]))
+        except Exception:
+            continue
         enriched = dict(candidate)
         enriched["chamfer_distance"] = chamfer_distance(reference_points, candidate_points)
         ranked.append(enriched)
